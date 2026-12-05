@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 import requests
 
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 HATVP_XML_URL = "https://hatvp.fr"
 API_ENTREPRISES_URL = "https://api.gouv.fr"
 OUTPUT_PATH = os.path.join("docs", "data.json")
@@ -18,10 +19,6 @@ CANDIDATS_PRESIDENTIELLE = {
     "FAURE Olivier", "TONDELIER Marine", "ROUSSEL Fabien"
 }
 
-SURVEILLANCE_RENFORCEE = {
-    # "NOM Prénom": {"motif": "Signalement HATVP documenté", "source": "https://hatvp.fr..."}
-}
-
 def normalize_str(s):
     return ''.join(
         c for c in unicodedata.normalize('NFD', s or '')
@@ -30,82 +27,28 @@ def normalize_str(s):
 
 CANDIDATS_NORM = {normalize_str(c) for c in CANDIDATS_PRESIDENTIELLE}
 
-def fetch_hatvp_xml():
-    resp = requests.get(HATVP_XML_URL, timeout=60)
-    resp.raise_for_status()
-    return ET.fromstring(resp.content)
-
 def check_entreprise_api(nom, prenom):
-    query = f"{prenom} {nom}"
     try:
-        r = requests.get(API_ENTREPRISES_URL, params={"q": query, "per_page": 5}, timeout=10)
+        r = requests.get(API_ENTREPRISES_URL, params={"q": f"{prenom} {nom}", "per_page": 5}, headers=HEADERS, timeout=10)
         if r.status_code == 200:
             mandats = []
             for ent in r.json().get("results", []):
-                for dir_item in ent.get("dirigeants", []):
-                    nom_dir = normalize_str(dir_item.get("nom"))
-                    prenoms_dir = normalize_str(dir_item.get("prenoms"))
-                    if normalize_str(nom) in nom_dir and normalize_str(prenom) in prenoms_dir:
-                        mandats.append({
-                            "siren": ent.get("siren"),
-                            "denomination": ent.get("nom_complet"),
-                            "qualite": dir_item.get("qualite", "Dirigeant")
-                        })
+                for d in ent.get("dirigeants", []):
+                    if normalize_str(nom) in normalize_str(d.get("nom")) and normalize_str(prenom) in normalize_str(d.get("prenoms")):
+                        mandats.append({"siren": ent.get("siren"), "denomination": ent.get("nom_complet"), "qualite": d.get("qualite", "Dirigeant")})
             return mandats
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"Erreur API Entreprises: {e}")
     return []
 
-def evaluate_elu(elu, mandats_rne):
-    alertes = []
-    niveau = "vert"
-    libelle = "Alignement vérifié"
-
-    if elu["participations_financieres"] or elu["activites_consultant"]:
-        niveau = "orange"
-        libelle = "Point de vigilance"
-        alertes.append({
-            "type": "Intérêts sectoriels déclarés",
-            "detail": f"{len(elu['participations_financieres'])} participation(s) et {len(elu['activites_consultant'])} activité(s) de conseil déclarée(s) à la HATVP.",
-            "source_url": elu["url_hatvp"]
-        })
-
-    if elu["activite_conjoint"]:
-        if niveau == "vert":
-            niveau = "orange"
-            libelle = "Point de vigilance"
-        alertes.append({
-            "type": "Activité du conjoint déclarée",
-            "detail": f"Profession/employeur déclaré : {elu['activite_conjoint']}.",
-            "source_url": elu["url_hatvp"]
-        })
-
-    texte_hatvp = normalize_str(" ".join(elu["mandats_declares"] + elu["participations_financieres"]))
-    for m in mandats_rne:
-        denom = normalize_str(m["denomination"])
-        mots = [w for w in denom.split() if len(w) > 3 and w not in ("SOCIETE", "CIVILE", "IMMOBILIERE", "SARL", "SAS")]
-        if mots and not any(w in texte_hatvp for w in mots):
-            niveau = "rouge"
-            libelle = "Alerte de concordance"
-            alertes.append({
-                "type": "Écart déclaratif potentiel (Registre des Entreprises)",
-                "detail": f"Mandat actif relevé ({m['denomination']} - SIREN {m['siren']}, qualité : {m['qualite']}) non retrouvé directement dans la déclaration HATVP (vérifier homonymie).",
-                "source_url": f"https://data.gouv.fr{m['siren']}"
-            })
-
-    full_key = f"{elu['nom'].upper()} {elu['prenom']}"
-    if full_key in SURVEILLANCE_RENFORCEE:
-        niveau = "rouge"
-        libelle = "Surveillance renforcée"
-        info = SURVEILLANCE_RENFORCEE[full_key]
-        alertes.append({"type": "Signalement public référencé", "detail": info["motif"], "source_url": info["source"]})
-
-    return niveau, libelle, alertes
-
 def main():
-    root = fetch_hatvp_xml()
-    elus_by_id = {}
+    print("Téléchargement HATVP...")
+    resp = requests.get(HATVP_XML_URL, headers=HEADERS, timeout=90)
+    print(f"Statut HTTP HATVP : {resp.status_code}, taille : {len(resp.content)} octets")
+    resp.raise_for_status()
+    root = ET.fromstring(resp.content)
 
+    elus_by_id = {}
     for decl in root.findall(".//declaration"):
         gen = decl.find("general")
         if gen is None:
@@ -142,9 +85,7 @@ def main():
             conjoint = f"{act} ({emp})".strip(" ()")
 
         elus_by_id[key] = {
-            "nom": nom,
-            "prenom": prenom,
-            "est_pres2027": est_pres,
+            "nom": nom, "prenom": prenom, "est_pres2027": est_pres,
             "mandat": f"★ Candidat Présidentielle 2027 ({type_mandat})" if est_pres else type_mandat,
             "date_depot": date_depot,
             "url_hatvp": f"https://hatvp.fr{urllib.parse.quote(prenom.lower() + '-' + nom.lower())}",
@@ -154,13 +95,44 @@ def main():
             "activite_conjoint": conjoint
         }
 
-    # Priorité absolue aux candidats présidentiels + échantillon parlementaire (retirer [:80] pour tout scanner)
+    print(f"Total parlementaires/candidats extraits : {len(elus_by_id)}")
     items_tries = sorted(elus_by_id.values(), key=lambda x: (0 if x["est_pres2027"] else 1, x["nom"]))[:80]
     results = []
 
     for elu in items_tries:
         mandats_rne = check_entreprise_api(elu["nom"], elu["prenom"])
-        niveau, libelle, alertes = evaluate_elu(elu, mandats_rne)
+        alertes = []
+        niveau, libelle = "vert", "Alignement vérifié"
+
+        if elu["participations_financieres"] or elu["activites_consultant"]:
+            niveau, libelle = "orange", "Point de vigilance"
+            alertes.append({
+                "type": "Intérêts sectoriels déclarés",
+                "detail": f"{len(elu['participations_financieres'])} participation(s) et {len(elu['activites_consultant'])} activité(s) de conseil déclarée(s).",
+                "source_url": elu["url_hatvp"]
+            })
+
+        if elu["activite_conjoint"]:
+            if niveau == "vert":
+                niveau, libelle = "orange", "Point de vigilance"
+            alertes.append({
+                "type": "Activité du conjoint déclarée",
+                "detail": f"Profession/employeur : {elu['activite_conjoint']}.",
+                "source_url": elu["url_hatvp"]
+            })
+
+        texte_hatvp = normalize_str(" ".join(elu["mandats_declares"] + elu["participations_financieres"]))
+        for m in mandats_rne:
+            denom = normalize_str(m["denomination"])
+            mots = [w for w in denom.split() if len(w) > 3 and w not in ("SOCIETE", "CIVILE", "IMMOBILIERE", "SARL", "SAS")]
+            if mots and not any(w in texte_hatvp for w in mots):
+                niveau, libelle = "rouge", "Alerte de concordance"
+                alertes.append({
+                    "type": "Écart déclaratif potentiel (Registre des Entreprises)",
+                    "detail": f"Mandat actif relevé ({m['denomination']} - SIREN {m['siren']}) non retrouvé directement dans la fiche HATVP.",
+                    "source_url": f"https://data.gouv.fr{m['siren']}"
+                })
+
         q_in = urllib.parse.quote(f'site:linkedin.com "{elu["prenom"]} {elu["nom"]}"')
         q_pr = urllib.parse.quote(f'"{elu["prenom"]} {elu["nom"]}" conflit d\'intérêts OR HATVP')
 
@@ -168,9 +140,7 @@ def main():
             "titre": f"{elu['prenom']} {elu['nom'].upper()}",
             "sous_titre": f"{elu['mandat']} • HATVP du {elu['date_depot']}",
             "est_pres2027": elu["est_pres2027"],
-            "niveau": niveau,
-            "libelle": libelle,
-            "alertes": alertes,
+            "niveau": niveau, "libelle": libelle, "alertes": alertes,
             "liens": [
                 {"label": "Fiche HATVP", "url": elu["url_hatvp"]},
                 {"label": "Annuaire Entreprises", "url": f"https://data.gouv.fr{urllib.parse.quote(elu['prenom'] + ' ' + elu['nom'])}"},
@@ -178,7 +148,7 @@ def main():
                 {"label": "Archives Presse", "url": f"https://google.com{q_pr}"}
             ]
         })
-        time.sleep(0.2)
+        time.sleep(0.15)
 
     ordre = {"rouge": 0, "orange": 1, "vert": 2}
     results.sort(key=lambda x: (ordre[x["niveau"]], 0 if x["est_pres2027"] else 1, x["titre"]))
@@ -186,6 +156,7 @@ def main():
     os.makedirs("docs", exist_ok=True)
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump({"updated_at": datetime.utcnow().strftime("%d/%m/%Y à %H:%M UTC"), "items": results}, f, ensure_ascii=False, indent=2)
+    print(f"Sauvegardé : {len(results)} fiches dans {OUTPUT_PATH}")
 
 if __name__ == "__main__":
     main()
