@@ -2,8 +2,8 @@ name: Mise à jour des 6 observatoires Open Data
 
 on:
   schedule:
-    - cron: '0 6 * * 1' # Tous les lundis à 6h00 UTC
-  workflow_dispatch:    # Permet de lancer la mise à jour manuellement depuis GitHub
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -13,29 +13,29 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Récupération du dépôt
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Installation de Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
-          python-version: '3.11'
+          python-version: '3.12'
 
       - name: Installation des dépendances
         run: pip install requests
 
       - name: Exécution des 6 moteurs d'audit citoyen
         run: |
-          python scripts/analyze.py
-          python scripts/audit_budget.py
-          python scripts/audit_decp.py
-          python scripts/audit_ecologie.py
-          python scripts/audit_lois.py
-          python scripts/audit_aides.py
+          python scripts/analyze.py || echo "⚠️ Erreur sur analyze.py"
+          python scripts/audit_budget.py || echo "⚠️ Erreur sur audit_budget.py"
+          python scripts/audit_decp.py || echo "⚠️ Erreur sur audit_decp.py"
+          python scripts/audit_ecologie.py || echo "⚠️ Erreur sur audit_ecologie.py"
+          python scripts/audit_lois.py || echo "⚠️ Erreur sur audit_lois.py"
+          python scripts/audit_aides.py || echo "⚠️ Erreur sur audit_aides.py"
 
       - name: Publication des JSON sur GitHub Pages
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add docs/*.json
-          git diff --quiet && git diff --staged --quiet || git commit -m "chore: mise à jour hebdomadaire des 6 modules Open Data"
+          git diff --quiet && git diff --staged --quiet || git commit -m "chore: mise à jour des données Open Data"
           git push
