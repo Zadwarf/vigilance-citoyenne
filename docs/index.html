@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vigilance Citoyenne — Observatoire Open Data</title>
+  <script src="https://tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+
+  <header class="border-b border-slate-800 bg-slate-900/90 sticky top-0 z-20 backdrop-blur">
+    <div class="max-w-6xl mx-auto px-4 py-4">
+      <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+        <div>
+          <h1 class="text-xl font-bold text-white">Vigilance Citoyenne <span class="text-xs font-normal bg-slate-800 text-slate-300 px-2 py-0.5 rounded ml-2">Open Data FR & UE</span></h1>
+          <p class="text-xs text-slate-400">Croisement automatisé des registres publics officiels</p>
+        </div>
+        <div id="last-update" class="text-xs text-slate-400">Chargement...</div>
+      </div>
+
+      <!-- Navigation 6 onglets -->
+      <nav class="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-800/80 text-xs font-medium">
+        <button onclick="switchTab('elus')" id="tab-elus" class="tab-btn px-3 py-1.5 rounded bg-indigo-600 text-white">1. Élus & Présidentielle 2027</button>
+        <button onclick="switchTab('budget')" id="tab-budget" class="tab-btn px-3 py-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">2. Budget (Santé & Éducation)</button>
+        <button onclick="switchTab('decp')" id="tab-decp" class="tab-btn px-3 py-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">3. Marchés publics & Conseil</button>
+        <button onclick="switchTab('ecologie')" id="tab-ecologie" class="tab-btn px-3 py-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">4. Écologie & Entreprises</button>
+        <button onclick="switchTab('lois')" id="tab-lois" class="tab-btn px-3 py-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">5. Lois bloquées (Décrets)</button>
+        <button onclick="switchTab('aides')" id="tab-aides" class="tab-btn px-3 py-1.5 rounded bg-slate-800 text-slate-300 hover:bg-slate-700">6. Subventions & RNE</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6">
+    <div class="bg-slate-900 border border-slate-800 rounded-lg p-3.5 mb-6 text-xs text-slate-300">
+      <strong class="text-white">Cadre méthodologique :</strong> Les voyants <strong>Orange</strong> et <strong>Rouge</strong> signalent des croisements sectoriels ou divergences documentaires issus exclusivement des bases ouvertes de l'État. Chaque fiche renvoie vers le document officiel source.
+    </div>
+
+    <!-- Compteurs / Filtres -->
+    <div id="filters-grid" class="grid grid-cols-2 md:grid-cols-5 gap-3 mb-6">
+      <button onclick="setFilter('all')" class="bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg p-3.5 text-left">
+        <div class="text-xs text-slate-400">Total module</div>
+        <div id="count-all" class="text-2xl font-bold text-white mt-1">-</div>
+      </button>
+      <button id="btn-pres" onclick="setFilter('pres2027')" class="bg-indigo-950/50 hover:bg-indigo-950/80 border border-indigo-700/70 rounded-lg p-3.5 text-left">
+        <div class="text-xs text-indigo-300 font-semibold">★ Présidentielle 2027</div>
+        <div id="count-pres" class="text-2xl font-bold text-indigo-400 mt-1">-</div>
+      </button>
+      <button onclick="setFilter('rouge')" class="bg-red-950/40 hover:bg-red-950/60 border border-red-800/60 rounded-lg p-3.5 text-left">
+        <div class="text-xs text-red-300 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> Alerte</div>
+        <div id="count-rouge" class="text-2xl font-bold text-red-400 mt-1">-</div>
+      </button>
+      <button onclick="setFilter('orange')" class="bg-amber-950/40 hover:bg-amber-950/60 border border-amber-800/60 rounded-lg p-3.5 text-left">
+        <div class="text-xs text-amber-300 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span> Vigilance</div>
+        <div id="count-orange" class="text-2xl font-bold text-amber-400 mt-1">-</div>
+      </button>
+      <button onclick="setFilter('vert')" class="bg-emerald-950/40 hover:bg-emerald-950/60 border border-emerald-800/60 rounded-lg p-3.5 text-left">
+        <div class="text-xs text-emerald-300 flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span> Aligné</div>
+        <div id="count-vert" class="text-2xl font-bold text-emerald-400 mt-1">-</div>
+      </button>
+    </div>
+
+    <div class="mb-6">
+      <input id="search-input" type="text" oninput="renderCards()" placeholder="Filtrer par mot-clé, nom, mission, entreprise, SIREN..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-slate-500" />
+    </div>
+
+    <div id="cards-container" class="space-y-4"></div>
+  </main>
+
+  <script>
+    const TAB_FILES = {
+      elus: './data.json',
+      budget: './budget_data.json',
+      decp: './decp_data.json',
+      ecologie: './ecologie_data.json',
+      lois: './lois_data.json',
+      aides: './aides_data.json'
+    };
+
+    let currentTab = 'elus';
+    let currentItems = [];
+    let currentFilter = 'all';
+
+    const badgeStyles = {
+      rouge: { bg: 'bg-red-950/50 border-red-800/70', dot: 'bg-red-500', text: 'text-red-300' },
+      orange: { bg: 'bg-amber-950/40 border-amber-800/60', dot: 'bg-amber-400', text: 'text-amber-300' },
+      vert: { bg: 'bg-emerald-950/30 border-emerald-800/50', dot: 'bg-emerald-400', text: 'text-emerald-300' }
+    };
+
+    async function switchTab(tab) {
+      currentTab = tab;
+      currentFilter = 'all';
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        b.classList.remove('bg-indigo-600', 'text-white');
+        b.classList.add('bg-slate-800', 'text-slate-300');
+      });
+      document.getElementById(`tab-${tab}`).classList.replace('bg-slate-800', 'bg-indigo-600');
+      document.getElementById(`tab-${tab}`).classList.replace('text-slate-300', 'text-white');
+      document.getElementById('btn-pres').style.display = tab === 'elus' ? 'block' : 'none';
+
+      try {
+        const res = await fetch(TAB_FILES[tab]);
+        const data = await res.json();
+        currentItems = data.items || [];
+        document.getElementById('last-update').textContent = `Dernier scan : ${data.updated_at}`;
+        document.getElementById('count-all').textContent = currentItems.length;
+        document.getElementById('count-pres').textContent = currentItems.filter(i => i.est_pres2027).length;
+        document.getElementById('count-rouge').textContent = currentItems.filter(i => i.niveau === 'rouge').length;
+        document.getElementById('count-orange').textContent = currentItems.filter(i => i.niveau === 'orange').length;
+        document.getElementById('count-vert').textContent = currentItems.filter(i => i.niveau === 'vert').length;
+        renderCards();
+      } catch (e) {
+        document.getElementById('cards-container').innerHTML = `<div class="p-4 bg-slate-900 border border-slate-800 rounded text-sm text-slate-400">Fichier <code>${TAB_FILES[tab]}</code> non encore généré. Lancez le workflow GitHub Actions.</div>`;
+      }
+    }
+
+    function setFilter(f) {
+      currentFilter = f;
+      renderCards();
+    }
+
+    function renderCards() {
+      const q = document.getElementById('search-input').value.toLowerCase();
+      const filtered = currentItems.filter(item => {
+        const matchFilter = currentFilter === 'all'
+          || (currentFilter === 'pres2027' && item.est_pres2027)
+          || item.niveau === currentFilter;
+        const matchQuery = `${item.titre} ${item.sous_titre}`.toLowerCase().includes(q);
+        return matchFilter && matchQuery;
+      });
+
+      document.getElementById('cards-container').innerHTML = filtered.map(item => {
+        const st = badgeStyles[item.niveau] || badgeStyles.vert;
+        const alertesHtml = (item.alertes && item.alertes.length)
+          ? `<div class="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+              ${item.alertes.map(a => `
+                <div class="text-xs bg-slate-950/60 p-2.5 rounded border border-slate-800">
+                  <div class="font-semibold ${st.text}">${a.type}</div>
+                  <p class="text-slate-300 mt-1">${a.detail}</p>
+                  <a href="${a.source_url}" target="_blank" rel="noopener" class="inline-block mt-1.5 text-sky-400 hover:underline">Document officiel source →</a>
+                </div>
+              `).join('')}
+            </div>`
+          : `<p class="text-xs text-slate-400 mt-2">Aucune discordance relevée sur les bases publiques analysées.</p>`;
+
+        const liensHtml = (item.liens && item.liens.length)
+          ? `<div class="mt-3 pt-3 border-t border-slate-800/80 flex flex-wrap gap-2 text-xs">
+              ${item.liens.map(l => `<a href="${l.url}" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">${l.label}</a>`).join('')}
+            </div>`
+          : '';
+
+        return `
+          <div class="border ${st.bg} rounded-lg p-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-bold text-white">${item.titre}</h2>
+                <p class="text-xs text-slate-400">${item.sous_titre}</p>
+              </div>
+              <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold bg-slate-950 border border-slate-800 ${st.text} self-start">
+                <span class="w-2.5 h-2.5 rounded-full ${st.dot}"></span>
+                ${item.libelle}
+              </span>
+            </div>
+            ${alertesHtml}
+            ${liensHtml}
+          </div>
+        `;
+      }).join('');
+    }
